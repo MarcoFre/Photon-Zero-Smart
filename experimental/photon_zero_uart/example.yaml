@@ -1,0 +1,99 @@
+# ------------------------------------------------------------
+# PHOTON ZERO UART - versione iniziale
+# Unisci questi blocchi al YAML esistente.
+# Non duplicare sezioni root già presenti come button:, sensor:,
+# text_sensor: o binary_sensor:; aggiungi solo le singole voci.
+# ------------------------------------------------------------
+
+external_components:
+  - source:
+      type: local
+      path: my_components
+    components:
+      - photon_zero_uart
+
+uart:
+  id: photon_uart
+  tx_pin: GPIO43
+  rx_pin: GPIO44
+  baud_rate: 115200
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  rx_buffer_size: 1024
+
+photon_zero_uart:
+  id: photon_link
+  uart_id: photon_uart
+  response_timeout: 5s
+  max_line_length: 512
+
+text_sensor:
+  - platform: template
+    name: "Photon ultima risposta UART"
+    icon: mdi:console-line
+    update_interval: 1s
+    lambda: |-
+      const auto value = id(photon_link).get_last_response();
+      if (value.empty()) {
+        return {};
+      }
+      return value;
+
+binary_sensor:
+  - platform: template
+    name: "Photon UART attiva"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_link).is_connected();
+
+sensor:
+  - platform: template
+    name: "Photon righe UART ricevute"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_link).get_rx_line_count();
+
+  - platform: template
+    name: "Photon età ultima risposta UART"
+    icon: mdi:timer-sand
+    unit_of_measurement: "ms"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      return id(photon_link).get_last_rx_age_ms();
+
+text:
+  - platform: template
+    id: photon_uart_command
+    name: "Photon comando UART"
+    icon: mdi:console
+    optimistic: true
+    min_length: 1
+    max_length: 64
+    mode: text
+    initial_value: "M4002"
+
+button:
+  - platform: template
+    name: "Photon invia comando UART"
+    icon: mdi:send
+    on_press:
+      - lambda: |-
+          id(photon_link).send_command(id(photon_uart_command).state);
+
+  - platform: template
+    name: "Photon richiedi firmware"
+    icon: mdi:information-outline
+    on_press:
+      - lambda: |-
+          id(photon_link).send_command("M4002");
+
+  - platform: template
+    name: "Photon richiedi stato"
+    icon: mdi:printer-3d
+    on_press:
+      - lambda: |-
+          id(photon_link).send_command("M4000");

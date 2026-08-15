@@ -1,0 +1,13 @@
+file=scatoletta_radar_mmw_corpo_v1.pw0
+layers=790
+height=39.5
+layer_height=0.05
+normal_exp=10
+bottom_exp=60
+bottom_layers=6
+off=1
+lift=6
+lift_speed=2
+retract_speed=2
+estimated=14251.5
+projection=X AUTO

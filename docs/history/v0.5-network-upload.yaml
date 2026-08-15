@@ -1,0 +1,1152 @@
+interval:
+  - interval: 1s
+    then:
+      # ======================================================
+      # HOME: stato essenziale e unico comando USB/locale
+      # ======================================================
+      - lvgl.label.update:
+          id: lbl_home_status
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return std::string("USB MSC NON PRONTA");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return std::string("PHOTON COLLEGATA");
+              }
+
+              return std::string("USB ATTIVA");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("MICROSD NON DISPONIBILE");
+            }
+
+            return std::string("MICROSD PRONTA");
+
+          text_color: !lambda |-
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0xFF6374);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return lv_color_hex(0x39E58C);
+              }
+
+              return lv_color_hex(0xF2B84B);
+            }
+
+            return lv_color_hex(0x8FC1FF);
+
+      - lvgl.label.update:
+          id: lbl_home_detail
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              const auto error = id(photon_msc).get_last_error();
+              if (!error.empty()) {
+                return error;
+              }
+              return std::string("Controllare la microSD e la configurazione USB");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return std::string("La stampante controlla la microSD");
+              }
+
+              return std::string("In attesa del collegamento della Photon Zero");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Il controller non può accedere alla scheda");
+            }
+
+            return std::string("I file sono disponibili al controller");
+
+      - lvgl.label.update:
+          id: lbl_home_action
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return std::string("RIPROVA");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("RILASCIA USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("RIPRISTINA MICROSD");
+            }
+
+            return std::string("MOSTRA ALLA PHOTON");
+
+      - lvgl.label.update:
+          id: lbl_home_action_detail
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return std::string("Tenta il ritorno alla modalità locale");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("Restituisce la microSD al controller");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Tenta di rendere nuovamente disponibile la scheda");
+            }
+
+            return std::string("Espone la microSD come memoria USB");
+
+      - lvgl.label.update:
+          id: lbl_home_note
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_host_connected()) {
+              return std::string("Non rilasciare la USB durante una stampa");
+            }
+
+            return std::string("Scorri a destra per i dettagli della scheda");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_host_connected()) {
+              return lv_color_hex(0xFF9EAB);
+            }
+
+            return lv_color_hex(0x7C8798);
+
+      - lvgl.widget.update:
+          id: box_home_status
+          border_color: !lambda |-
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0x7B3642);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return lv_color_hex(0x247A56);
+              }
+
+              return lv_color_hex(0x8A6727);
+            }
+
+            return lv_color_hex(0x2C5C9E);
+
+      - lvgl.widget.update:
+          id: btn_usb_toggle
+          bg_color: !lambda |-
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0x8B3040);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xA36B12);
+            }
+
+            return lv_color_hex(0x246BFD);
+
+      # ======================================================
+      # PAGINA DETTAGLI MICROSD / USB
+      # ======================================================
+      - lvgl.label.update:
+          id: lbl_detail_mode
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return std::string("ERRORE");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("USB");
+            }
+
+            return std::string("LOCALE");
+
+          text_color: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return lv_color_hex(0xFF6374);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            return lv_color_hex(0x8FC1FF);
+
+      - lvgl.label.update:
+          id: lbl_detail_sd_status
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("ALLA PHOTON");
+            }
+
+            if (id(photon_sd).is_mounted()) {
+              return std::string("MONTATA");
+            }
+
+            return std::string("NON DISPONIBILE");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            if (id(photon_sd).is_mounted()) {
+              return lv_color_hex(0x39E58C);
+            }
+
+            return lv_color_hex(0xFF6374);
+
+      - lvgl.label.update:
+          id: lbl_detail_host_status
+          text: !lambda |-
+            if (id(photon_msc).is_host_connected()) {
+              return std::string("COLLEGATO");
+            }
+
+            return std::string("NON COLLEGATO");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_host_connected()) {
+              return lv_color_hex(0x39E58C);
+            }
+
+            return lv_color_hex(0x7C8798);
+
+      - lvgl.label.update:
+          id: lbl_detail_card_name
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("MicroSD assegnata all'host USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Scheda non disponibile");
+            }
+
+            const auto name = id(photon_sd).get_card_name();
+            if (name.empty()) {
+              return std::string("microSD");
+            }
+
+            return name;
+
+      - lvgl.label.update:
+          id: lbl_detail_capacity
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("-- MB");
+            }
+
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f MB",
+              id(photon_sd).get_total_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_free
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("-- MB");
+            }
+
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f MB",
+              id(photon_sd).get_free_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_file_count
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("--");
+            }
+
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu",
+              static_cast<unsigned long>(id(photon_sd).get_file_count())
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_pw0_count
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("--");
+            }
+
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu",
+              static_cast<unsigned long>(id(photon_sd).get_pw0_count())
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_file_list
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("Elenco non disponibile mentre la microSD è esposta via USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("MicroSD non disponibile");
+            }
+
+            const auto files = id(photon_sd).get_file_list();
+            if (files.empty()) {
+              return std::string("Nessun file .pw0");
+            }
+
+            return files;
+
+      - lvgl.label.update:
+          id: lbl_detail_error
+          text: !lambda |-
+            const auto usb_error = id(photon_msc).get_last_error();
+            if (!usb_error.empty()) {
+              return std::string("USB: ") + usb_error;
+            }
+
+            const auto sd_error = id(photon_sd).get_last_error();
+            if (!sd_error.empty()) {
+              return std::string("SD: ") + sd_error;
+            }
+
+            return std::string("Nessun errore");
+
+esphome:
+  name: photon-zero-remote-controller
+  friendly_name: Photon Zero Remote Controller
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: Photon Zero Rem Fallback Hotspot
+    password: !secret fallback_password
+
+captive_portal:
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+  
+external_components:
+  - source:
+      type: local
+      path: my_components
+    components:
+      - photon_sd_card
+      - photon_usb_msc
+      - photon_network_upload
+
+photon_sd_card:
+  id: photon_sd
+  mount_path: /sdcard
+  mosi_pin: 1
+  miso_pin: 3
+  clk_pin: 2
+  cs_pin: 41
+  frequency: 10000
+  max_files: 8
+  retry_interval: 15s
+  refresh_interval: 30s
+  
+photon_usb_msc:
+  id: photon_msc
+  sd_card_id: photon_sd
+  reconnect_delay: 2s
+  msc_buffer_size: 8192
+
+photon_network_upload:
+  id: photon_upload
+  sd_card_id: photon_sd
+  usb_msc_id: photon_msc
+  port: 8080
+  max_upload_size: 450MB
+  buffer_size: 8192
+  overwrite_existing: true
+  upload_token: !secret photon_upload_token
+
+tinyusb:
+  usb_manufacturer_str: "Photon Zero Smart"
+  usb_product_str: "Photon Smart USB"
+  usb_serial_str: !secret usb_serial
+  usb_vendor_id: 0x303A
+  usb_product_id: 0x4001
+  
+button:
+  - platform: restart
+    name: "Riavvia controller"
+  - platform: template
+    name: "Photon aggiorna microSD"
+    icon: mdi:refresh
+    on_press:
+      - lambda: |-
+          id(photon_sd).refresh();
+  - platform: template
+    name: "Photon test microSD"
+    icon: mdi:database-check
+    on_press:
+      - lambda: |-
+          id(photon_sd).run_read_write_test();
+  - platform: template
+    name: "Photon mostra microSD via USB"
+    icon: mdi:usb-flash-drive
+    on_press:
+      - lambda: |-
+          id(photon_msc).request_usb_mode();
+  - platform: template
+    name: "Photon restituisci microSD a ESPHome"
+    icon: mdi:folder-refresh
+    on_press:
+      - lambda: |-
+          id(photon_msc).request_app_mode();
+
+binary_sensor:
+  - platform: template
+    name: "Photon microSD montata"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_sd).is_mounted();
+  - platform: template
+    name: "Photon USB MSC pronta"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_msc).is_ready();
+  - platform: template
+    name: "Photon microSD esposta via USB"
+    icon: mdi:usb-flash-drive
+    lambda: |-
+      return id(photon_msc).is_usb_mode();
+  - platform: template
+    name: "Photon microSD disponibile a ESPHome"
+    icon: mdi:micro-sd
+    lambda: |-
+      return id(photon_msc).is_app_mode();
+  - platform: template
+    name: "Photon host USB collegato"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_msc).is_host_connected();
+
+  - platform: template
+    name: "Photon server caricamento rete"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_upload).is_server_running();
+  - platform: template
+    name: "Photon caricamento rete attivo"
+    icon: mdi:upload-network
+    lambda: |-
+      return id(photon_upload).is_upload_active();
+
+sensor:
+  - platform: uptime
+    name: "Tempo di attività"
+    update_interval: 30s
+  - platform: wifi_signal
+    name: "Segnale Wi-Fi"
+    update_interval: 30s
+  - platform: template
+    name: "Photon microSD capacità"
+    icon: mdi:micro-sd
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_total_mb();
+  - platform: template
+    name: "Photon microSD spazio libero"
+    icon: mdi:harddisk
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_free_mb();
+  - platform: template
+    name: "Photon microSD spazio usato"
+    icon: mdi:chart-donut
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_used_mb();
+  - platform: template
+    name: "Photon microSD file totali"
+    icon: mdi:file-multiple
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_file_count();
+  - platform: template
+    name: "Photon file PW0"
+    icon: mdi:printer-3d
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_pw0_count();
+  - platform: template
+    name: "Photon cambi modalità USB"
+    icon: mdi:swap-horizontal
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_switch_count();
+
+  - platform: template
+    name: "Photon caricamento avanzamento"
+    icon: mdi:progress-upload
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_progress_percent();
+  - platform: template
+    name: "Photon caricamento ricevuto"
+    icon: mdi:download-network
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_received_mb();
+  - platform: template
+    name: "Photon caricamento dimensione file"
+    icon: mdi:file-outline
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_expected_mb();
+  - platform: template
+    name: "Photon caricamenti completati"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_success_count();
+  - platform: template
+    name: "Photon errori caricamento"
+    icon: mdi:alert-circle-outline
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_error_count();
+  - platform: template
+    name: "Photon durata ultimo caricamento"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_last_duration_ms() / 1000.0f;
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "Indirizzo IP"
+    ssid:
+      name: "Rete Wi-Fi"
+    mac_address:
+      name: "Indirizzo MAC"
+  - platform: template
+    name: "Photon microSD nome"
+    icon: mdi:micro-sd
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_card_name();
+  - platform: template
+    name: "Photon elenco file PW0"
+    icon: mdi:format-list-bulleted
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_file_list();
+  - platform: template
+    name: "Photon microSD ultimo errore"
+    icon: mdi:alert-circle-outline
+    update_interval: 5s
+    lambda: |-
+      const auto value = id(photon_sd).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+  - platform: template
+    name: "Photon microSD test"
+    icon: mdi:test-tube
+    update_interval: 5s
+    lambda: |-
+      return id(photon_sd).get_test_result();
+  - platform: template
+    name: "Photon stato USB MSC"
+    icon: mdi:usb
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_status();
+  - platform: template
+    name: "Photon ultimo errore USB MSC"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_msc).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+
+  - platform: template
+    name: "Photon stato caricamento rete"
+    icon: mdi:upload-network
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_status();
+  - platform: template
+    name: "Photon ultimo file caricato"
+    icon: mdi:file-check-outline
+    update_interval: 2s
+    lambda: |-
+      return id(photon_upload).get_last_filename();
+  - platform: template
+    name: "Photon ultimo errore caricamento"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_upload).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+
+# Bus QSPI del display AMOLED
+spi:
+  id: display_qspi
+  type: quad
+  clk_pin: GPIO38
+  data_pins:
+    - GPIO4
+    - GPIO5
+    - GPIO6
+    - GPIO7
+  interface: hardware
+
+i2c:
+  id: onboard_i2c
+  sda: GPIO15
+  scl: GPIO14
+  frequency: 400kHz
+  scan: false
+
+touchscreen:
+  platform: cst9220
+  id: amoled_touch
+  i2c_id: onboard_i2c
+  interrupt_pin: GPIO11
+  reset_pin: GPIO40
+  display: amoled_display
+
+# Display Waveshare AMOLED 2.16"
+display:
+  - platform: mipi_spi
+    id: amoled_display
+    model: WAVESHARE-ESP32-S3-TOUCH-AMOLED-2.16
+    spi_id: display_qspi
+    brightness: 160
+    auto_clear_enabled: false
+    update_interval: never
+
+# ============================================================
+# PHOTON ZERO SMART - PAGINA LVGL USB v0.2
+#
+# Sostituisce interamente il blocco
+
+lvgl:
+  displays:
+    - amoled_display
+
+  touchscreens:
+    - touchscreen_id: amoled_touch
+
+  rotation: 180
+  buffer_size: 12%
+  bg_color: 0x05070B
+  page_wrap: false
+
+  theme:
+    dark_mode: true
+
+  pages:
+    # ========================================================
+    # PAGINA 1 - HOME SEMPLIFICATA
+    # Un solo grande comando alterna modalità locale e USB.
+    # Swipe a destra: dettagli microSD / USB.
+    # ========================================================
+    - id: page_photon_home
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_right:
+        - lvgl.page.show:
+            id: page_sd_details
+            animation: MOVE_RIGHT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 22
+            y: 18
+            width: 320
+            text: "PHOTON ZERO"
+            text_font: montserrat_26
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 49
+            width: 320
+            text: "SMART CONTROLLER"
+            text_font: montserrat_12
+            text_color: 0x70809A
+
+        # Stato essenziale
+        - obj:
+            id: box_home_status
+            x: 22
+            y: 92
+            width: 436
+            height: 162
+            radius: 28
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 2
+            border_color: 0x2C5C9E
+            pad_all: 18
+
+            widgets:
+              - label:
+                  x: 0
+                  y: 8
+                  width: 400
+                  text: "STATO"
+                  text_font: montserrat_10
+                  text_color: 0x70809A
+                  text_align: CENTER
+
+              - label:
+                  id: lbl_home_status
+                  x: 0
+                  y: 42
+                  width: 400
+                  text: "INIZIALIZZAZIONE..."
+                  text_font: montserrat_24
+                  text_color: 0xF2B84B
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_home_detail
+                  x: 10
+                  y: 88
+                  width: 380
+                  text: "Attendere"
+                  text_font: montserrat_12
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: WRAP
+
+        # Unico comando della home
+        - button:
+            id: btn_usb_toggle
+            x: 22
+            y: 278
+            width: 436
+            height: 132
+            radius: 28
+            bg_color: 0x246BFD
+            border_width: 0
+            shadow_width: 0
+
+            pressed:
+              bg_color: 0x174CB7
+
+            widgets:
+              - label:
+                  id: lbl_home_action
+                  x: 12
+                  y: 34
+                  width: 412
+                  text: "MOSTRA ALLA PHOTON"
+                  text_font: montserrat_22
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_home_action_detail
+                  x: 12
+                  y: 78
+                  width: 412
+                  text: "Espone la microSD come memoria USB"
+                  text_font: montserrat_10
+                  text_color: 0xDDE8FF
+                  text_align: CENTER
+                  long_mode: DOT
+
+            on_click:
+              - lambda: |-
+                  // Un solo comando: se la microSD è già esposta,
+                  // la restituisce al controller; altrimenti la
+                  // espone alla Photon Zero.
+                  if (id(photon_msc).is_usb_mode()) {
+                    id(photon_msc).request_app_mode();
+                  } else {
+                    id(photon_msc).request_usb_mode();
+                  }
+
+        - label:
+            id: lbl_home_note
+            x: 22
+            y: 430
+            width: 436
+            text: "Scorri a destra per i dettagli della scheda"
+            text_font: montserrat_10
+            text_color: 0x7C8798
+            text_align: CENTER
+            long_mode: DOT
+
+        - label:
+            x: 22
+            y: 456
+            width: 436
+            text: "DETTAGLI SCHEDA  >"
+            text_font: montserrat_10
+            text_color: 0x4F8DFF
+            text_align: CENTER
+
+    # ========================================================
+    # PAGINA 2 - DETTAGLI MICROSD / USB
+    # Swipe a sinistra: ritorno alla home.
+    # ========================================================
+    - id: page_sd_details
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_left:
+        - lvgl.page.show:
+            id: page_photon_home
+            animation: MOVE_LEFT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 22
+            y: 16
+            width: 300
+            text: "DETTAGLI SCHEDA"
+            text_font: montserrat_22
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 45
+            width: 300
+            text: "MICROSD E CONNESSIONE USB"
+            text_font: montserrat_10
+            text_color: 0x70809A
+
+        - obj:
+            x: 344
+            y: 18
+            width: 114
+            height: 38
+            radius: 19
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 0
+
+            widgets:
+              - label:
+                  id: lbl_detail_mode
+                  align: CENTER
+                  text: "LOCALE"
+                  text_font: montserrat_10
+                  text_color: 0x8FC1FF
+
+        # Stato microSD
+        - obj:
+            x: 22
+            y: 78
+            width: 210
+            height: 72
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  text: "MICROSD"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_sd_status
+                  y: 28
+                  width: 184
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Stato host USB
+        - obj:
+            x: 248
+            y: 78
+            width: 210
+            height: 72
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  text: "HOST USB"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_host_status
+                  y: 28
+                  width: 184
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Nome scheda
+        - obj:
+            x: 22
+            y: 162
+            width: 436
+            height: 54
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "SCHEDA"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_card_name
+                  x: 0
+                  y: 20
+                  width: 412
+                  text: "--"
+                  text_font: montserrat_12
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Capacità e spazio libero
+        - obj:
+            x: 22
+            y: 228
+            width: 210
+            height: 62
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "CAPACITÀ"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_capacity
+                  y: 23
+                  width: 185
+                  text: "-- MB"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        - obj:
+            x: 248
+            y: 228
+            width: 210
+            height: 62
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "SPAZIO LIBERO"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_free
+                  y: 23
+                  width: 185
+                  text: "-- MB"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        # Conteggi file
+        - obj:
+            x: 22
+            y: 302
+            width: 210
+            height: 56
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE TOTALI"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_file_count
+                  y: 20
+                  width: 185
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        - obj:
+            x: 248
+            y: 302
+            width: 210
+            height: 56
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE PW0"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_pw0_count
+                  y: 20
+                  width: 185
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        # Elenco file .pw0
+        - obj:
+            x: 22
+            y: 370
+            width: 436
+            height: 72
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE .PW0"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_file_list
+                  x: 0
+                  y: 19
+                  width: 412
+                  height: 38
+                  text: "Nessun file .pw0"
+                  text_font: montserrat_10
+                  text_color: 0xFFFFFF
+                  long_mode: WRAP
+
+        # Ultimo errore, molto compatto
+        - label:
+            id: lbl_detail_error
+            x: 22
+            y: 449
+            width: 330
+            text: "Nessun errore"
+            text_font: montserrat_8
+            text_color: 0x7C8798
+            long_mode: DOT
+
+        - label:
+            x: 352
+            y: 449
+            width: 106
+            text: "<  HOME"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: RIGHT

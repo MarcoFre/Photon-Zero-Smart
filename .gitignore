@@ -1,0 +1,9 @@
+secrets.yaml
+.esphome/
+*.bin
+*.elf
+*.map
+.DS_Store
+__MACOSX/
+__pycache__/
+*.pyc

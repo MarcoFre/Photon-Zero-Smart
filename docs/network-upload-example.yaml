@@ -1,0 +1,146 @@
+# ============================================================
+# PHOTON ZERO SMART - CARICAMENTO FILE VIA RETE v0.1.1
+# Compatibile con ESPHome 2026.7.3 / ESP-IDF
+#
+# Copiare in /config/esphome/my_components:
+#   photon_sd_card
+#   photon_usb_msc
+#   photon_network_upload
+#
+# Il pacchetto contiene:
+#   photon_sd_card v0.2.1
+#   photon_usb_msc v0.1.2 + upload lock
+#   photon_network_upload v0.1.1
+# ============================================================
+
+external_components:
+  - source:
+      type: local
+      path: my_components
+    components:
+      - photon_sd_card
+      - photon_usb_msc
+      - photon_network_upload
+
+photon_sd_card:
+  id: photon_sd
+  mount_path: /sdcard
+  mosi_pin: 1
+  miso_pin: 3
+  clk_pin: 2
+  cs_pin: 41
+  frequency: 10000
+  max_files: 8
+  retry_interval: 15s
+  refresh_interval: 30s
+
+photon_usb_msc:
+  id: photon_msc
+  sd_card_id: photon_sd
+  reconnect_delay: 2s
+  msc_buffer_size: 8192
+
+photon_network_upload:
+  id: photon_upload
+  sd_card_id: photon_sd
+  usb_msc_id: photon_msc
+  port: 8080
+  max_upload_size: 450MB
+  buffer_size: 8192
+  overwrite_existing: true
+  upload_token: !secret photon_upload_token
+
+# Aggiungere al file secrets.yaml, scegliendo un token personale:
+# photon_upload_token: "cambia-questo-token"
+
+binary_sensor:
+  - platform: template
+    name: "Photon server caricamento rete"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_upload).is_server_running();
+
+  - platform: template
+    name: "Photon caricamento rete attivo"
+    icon: mdi:upload-network
+    lambda: |-
+      return id(photon_upload).is_upload_active();
+
+sensor:
+  - platform: template
+    name: "Photon caricamento avanzamento"
+    icon: mdi:progress-upload
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_progress_percent();
+
+  - platform: template
+    name: "Photon caricamento ricevuto"
+    icon: mdi:download-network
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_received_mb();
+
+  - platform: template
+    name: "Photon caricamento dimensione file"
+    icon: mdi:file-outline
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_expected_mb();
+
+  - platform: template
+    name: "Photon caricamenti completati"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_success_count();
+
+  - platform: template
+    name: "Photon errori caricamento"
+    icon: mdi:alert-circle-outline
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_error_count();
+
+  - platform: template
+    name: "Photon durata ultimo caricamento"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_last_duration_ms() / 1000.0f;
+
+text_sensor:
+  - platform: template
+    name: "Photon stato caricamento rete"
+    icon: mdi:upload-network
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_status();
+
+  - platform: template
+    name: "Photon ultimo file caricato"
+    icon: mdi:file-check-outline
+    update_interval: 2s
+    lambda: |-
+      return id(photon_upload).get_last_filename();
+
+  - platform: template
+    name: "Photon ultimo errore caricamento"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_upload).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;

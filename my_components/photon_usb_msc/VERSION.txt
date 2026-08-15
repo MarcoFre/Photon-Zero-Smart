@@ -1,0 +1,1 @@
+photon_usb_msc v0.1.3-read-monitor

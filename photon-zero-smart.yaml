@@ -1,0 +1,3087 @@
+globals:
+  # Stato della pagina LVGL dedicata al caricamento di rete.
+  - id: upload_ui_visible
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: upload_ui_finished_at
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  - id: upload_ui_last_success_count
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  - id: upload_ui_last_error_count
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  # Dati temporanei per provare la pagina grafica di stampa.
+  # Nella fase successiva saranno sostituiti dai getter del PW0 Print Monitor.
+  - id: print_ui_current_layer
+    type: uint32_t
+    restore_value: no
+    initial_value: '213'
+
+  - id: print_ui_total_layers
+    type: uint32_t
+    restore_value: no
+    initial_value: '790'
+
+  - id: print_ui_layer_height_mm
+    type: float
+    restore_value: no
+    initial_value: '0.05'
+
+  - id: print_ui_elapsed_seconds
+    type: uint32_t
+    restore_value: no
+    initial_value: '3960'
+
+  - id: print_ui_estimated_seconds
+    type: uint32_t
+    restore_value: no
+    initial_value: '14160'
+
+interval:
+  - interval: 1s
+    then:
+      # ======================================================
+      # PAGINA CARICAMENTO RETE: apertura, aggiornamento e chiusura
+      # ======================================================
+      # Mostra automaticamente la pagina quando parte un upload.
+      # I contatori intercettano anche errori molto rapidi che potrebbero
+      # terminare tra due esecuzioni dell'intervallo.
+      - if:
+          condition:
+            lambda: |-
+              const bool upload_active = id(photon_upload).is_upload_active();
+              const bool new_success =
+                  id(photon_upload).get_success_count() !=
+                  id(upload_ui_last_success_count);
+              const bool new_error =
+                  id(photon_upload).get_error_count() !=
+                  id(upload_ui_last_error_count);
+
+              return !id(upload_ui_visible) &&
+                     (upload_active || new_success || new_error);
+          then:
+            - lambda: |-
+                id(upload_ui_visible) = true;
+                id(upload_ui_finished_at) = 0;
+                id(upload_ui_last_success_count) =
+                    id(photon_upload).get_success_count();
+                id(upload_ui_last_error_count) =
+                    id(photon_upload).get_error_count();
+            - lvgl.page.show:
+                id: page_network_upload
+                animation: FADE_IN
+                time: 180ms
+
+      # Se parte subito un nuovo upload mentre è ancora visibile il risultato
+      # precedente, riporta la pagina allo stato operativo.
+      - if:
+          condition:
+            lambda: |-
+              return id(upload_ui_visible) &&
+                     id(photon_upload).is_upload_active() &&
+                     id(upload_ui_finished_at) != 0;
+          then:
+            - lambda: |-
+                id(upload_ui_finished_at) = 0;
+
+      # Memorizza il momento in cui il trasferimento è terminato.
+      - if:
+          condition:
+            lambda: |-
+              if (!id(upload_ui_visible) ||
+                  id(photon_upload).is_upload_active() ||
+                  id(upload_ui_finished_at) != 0) {
+                return false;
+              }
+
+              const auto status = id(photon_upload).get_status();
+              return status == "CARICAMENTO COMPLETATO" ||
+                     status == "ERRORE CARICAMENTO";
+          then:
+            - lambda: |-
+                id(upload_ui_finished_at) = millis();
+                id(upload_ui_last_success_count) =
+                    id(photon_upload).get_success_count();
+                id(upload_ui_last_error_count) =
+                    id(photon_upload).get_error_count();
+
+      # Dopo 5 secondi in caso di successo, o 10 in caso di errore,
+      # torna automaticamente alla home.
+      - if:
+          condition:
+            lambda: |-
+              if (!id(upload_ui_visible) ||
+                  id(upload_ui_finished_at) == 0) {
+                return false;
+              }
+
+              const bool failed =
+                  id(photon_upload).get_status() == "ERRORE CARICAMENTO";
+              const uint32_t delay_ms = failed ? 10000U : 5000U;
+              return static_cast<uint32_t>(
+                         millis() - id(upload_ui_finished_at)) >= delay_ms;
+          then:
+            - lvgl.page.show:
+                id: page_photon_home
+                animation: FADE_OUT
+                time: 180ms
+            - lambda: |-
+                id(upload_ui_visible) = false;
+                id(upload_ui_finished_at) = 0;
+                id(upload_ui_last_success_count) =
+                    id(photon_upload).get_success_count();
+                id(upload_ui_last_error_count) =
+                    id(photon_upload).get_error_count();
+
+      # Aggiornamento dei contenuti della pagina.
+      - lvgl.label.update:
+          id: lbl_upload_badge
+          text: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CARICAMENTO COMPLETATO") {
+              return std::string("COMPLETATO");
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return std::string("ERRORE");
+            }
+            if (status == "INSTALLAZIONE FILE") {
+              return std::string("SALVATAGGIO");
+            }
+            return std::string("IN CORSO");
+
+          text_color: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CARICAMENTO COMPLETATO") {
+              return lv_color_hex(0x39E58C);
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return lv_color_hex(0xFF6374);
+            }
+            return lv_color_hex(0x8FC1FF);
+
+      - lvgl.label.update:
+          id: lbl_upload_phase
+          text: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CONTROLLO MICROSD") {
+              return std::string("PREPARAZIONE");
+            }
+            if (status == "CARICAMENTO IN CORSO") {
+              return std::string("RICEZIONE FILE");
+            }
+            if (status == "INSTALLAZIONE FILE") {
+              return std::string("SALVATAGGIO SU MICROSD");
+            }
+            if (status == "CARICAMENTO COMPLETATO") {
+              return std::string("FILE CARICATO");
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return std::string("CARICAMENTO FALLITO");
+            }
+            return status;
+
+          text_color: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CARICAMENTO COMPLETATO") {
+              return lv_color_hex(0x39E58C);
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return lv_color_hex(0xFF6374);
+            }
+            if (status == "INSTALLAZIONE FILE") {
+              return lv_color_hex(0xF2B84B);
+            }
+            return lv_color_hex(0xFFFFFF);
+
+      - lvgl.widget.update:
+          id: box_upload_status
+          border_color: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CARICAMENTO COMPLETATO") {
+              return lv_color_hex(0x247A56);
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return lv_color_hex(0x7B3642);
+            }
+            if (status == "INSTALLAZIONE FILE") {
+              return lv_color_hex(0x8A6727);
+            }
+            return lv_color_hex(0x2C5C9E);
+
+      - lvgl.label.update:
+          id: lbl_upload_filename
+          text: !lambda |-
+            const auto filename = id(photon_upload).get_last_filename();
+            if (filename.empty()) {
+              return std::string("In attesa del nome file...");
+            }
+            return filename;
+
+      - lvgl.label.update:
+          id: lbl_upload_percent
+          text: !lambda |-
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f%%",
+              id(photon_upload).get_progress_percent()
+            );
+            return std::string(buffer);
+
+          text_color: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "CARICAMENTO COMPLETATO") {
+              return lv_color_hex(0x39E58C);
+            }
+            if (status == "ERRORE CARICAMENTO") {
+              return lv_color_hex(0xFF6374);
+            }
+            return lv_color_hex(0xFFFFFF);
+
+      - lvgl.bar.update:
+          id: bar_upload_progress
+          value: !lambda |-
+            return static_cast<int>(
+              id(photon_upload).get_progress_percent() + 0.5f
+            );
+          animated: false
+
+      - lvgl.label.update:
+          id: lbl_upload_bytes
+          text: !lambda |-
+            char buffer[64];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.2f MB  /  %.2f MB",
+              id(photon_upload).get_received_mb(),
+              id(photon_upload).get_expected_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_upload_detail
+          text: !lambda |-
+            const auto status = id(photon_upload).get_status();
+
+            if (status == "ERRORE CARICAMENTO") {
+              const auto error = id(photon_upload).get_last_error();
+              if (!error.empty()) {
+                return error;
+              }
+              return std::string("Errore non specificato");
+            }
+
+            if (status == "CARICAMENTO COMPLETATO") {
+              char buffer[80];
+              snprintf(
+                buffer,
+                sizeof(buffer),
+                "Completato in %.1f secondi",
+                id(photon_upload).get_last_duration_ms() / 1000.0f
+              );
+              return std::string(buffer);
+            }
+
+            if (status == "INSTALLAZIONE FILE") {
+              return std::string("Sincronizzazione e installazione del file");
+            }
+
+            return std::string("Non spegnere il controller durante il trasferimento");
+
+          text_color: !lambda |-
+            const auto status = id(photon_upload).get_status();
+            if (status == "ERRORE CARICAMENTO") {
+              return lv_color_hex(0xFF9EAB);
+            }
+            if (status == "CARICAMENTO COMPLETATO") {
+              return lv_color_hex(0x8FE8BD);
+            }
+            return lv_color_hex(0xAAB4C3);
+
+      # ======================================================
+      # HOME: indirizzo server upload, stato e comando USB
+      # ======================================================
+      - lvgl.label.update:
+          id: lbl_home_upload_address
+          text: !lambda |-
+            const auto ip = id(photon_ip_address).state;
+            if (ip.empty() || ip == "0.0.0.0") {
+              return std::string("CARICA: rete non disponibile");
+            }
+            return std::string("CARICA: http://") + ip + ":8080";
+
+          text_color: !lambda |-
+            const auto ip = id(photon_ip_address).state;
+            if (ip.empty() || ip == "0.0.0.0") {
+              return lv_color_hex(0x7C8798);
+            }
+            return lv_color_hex(0x4F8DFF);
+
+      - lvgl.label.update:
+          id: lbl_home_status
+          text: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return std::string("CARICAMENTO RETE");
+            }
+
+            if (!id(photon_msc).is_ready()) {
+              return std::string("USB MSC NON PRONTA");
+            }
+
+            if (id(photon_msc).is_read_active()) {
+              return std::string("LETTURA USB");
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return std::string("SESSIONE USB");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return std::string("PHOTON COLLEGATA");
+              }
+
+              return std::string("USB ATTIVA");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("MICROSD NON DISPONIBILE");
+            }
+
+            return std::string("MICROSD PRONTA");
+
+          text_color: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return lv_color_hex(0x8FC1FF);
+            }
+
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0xFF6374);
+            }
+
+            if (id(photon_msc).is_read_active()) {
+              return lv_color_hex(0x39E58C);
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return lv_color_hex(0x39E58C);
+              }
+
+              return lv_color_hex(0xF2B84B);
+            }
+
+            return lv_color_hex(0x8FC1FF);
+
+      - lvgl.label.update:
+          id: lbl_home_detail
+          text: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              const auto filename = id(photon_upload).get_last_filename();
+              if (!filename.empty()) {
+                return std::string("Ricezione di ") + filename;
+              }
+              return std::string("Ricezione del file dalla rete");
+            }
+
+            if (!id(photon_msc).is_ready()) {
+              const auto error = id(photon_msc).get_last_error();
+              if (!error.empty()) {
+                return error;
+              }
+              return std::string("Controllare la microSD e la configurazione USB");
+            }
+
+            if (id(photon_msc).is_read_active()) {
+              return id(photon_msc).get_last_read_summary();
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return std::string("Sessione di lettura aperta: non rilasciare USB");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return std::string("La stampante controlla la microSD");
+              }
+
+              return std::string("In attesa del collegamento della Photon Zero");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Il controller non può accedere alla scheda");
+            }
+
+            return std::string("I file sono disponibili al controller");
+
+      - lvgl.label.update:
+          id: lbl_home_action
+          text: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return std::string("UPLOAD IN CORSO");
+            }
+
+            if (!id(photon_msc).is_ready()) {
+              return std::string("RIPROVA");
+            }
+
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_read_session_active()) {
+              return std::string("USB IN USO");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("RILASCIA USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("RIPRISTINA MICROSD");
+            }
+
+            return std::string("MOSTRA ALLA PHOTON");
+
+      - lvgl.label.update:
+          id: lbl_home_action_detail
+          text: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return std::string("Attendere il completamento del trasferimento");
+            }
+
+            if (!id(photon_msc).is_ready()) {
+              return std::string("Tenta il ritorno alla modalità locale");
+            }
+
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_read_session_active()) {
+              return std::string("Rilascio bloccato durante la sessione READ10");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("Restituisce la microSD al controller");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Tenta di rendere nuovamente disponibile la scheda");
+            }
+
+            return std::string("Espone la microSD come memoria USB");
+
+      - lvgl.label.update:
+          id: lbl_home_note
+          text: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return std::string("Non spegnere o rimuovere la microSD");
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return std::string("Monitor READ10 attivo: scorri ai dettagli");
+            }
+
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_host_connected()) {
+              return std::string("Non rilasciare la USB durante una stampa");
+            }
+
+            return std::string("Scorri a destra per i dettagli della scheda");
+
+          text_color: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return lv_color_hex(0x8FC1FF);
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_host_connected()) {
+              return lv_color_hex(0xFF9EAB);
+            }
+
+            return lv_color_hex(0x7C8798);
+
+      - lvgl.widget.update:
+          id: box_home_status
+          border_color: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return lv_color_hex(0x2C5C9E);
+            }
+
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0x7B3642);
+            }
+
+            if (id(photon_msc).is_read_active()) {
+              return lv_color_hex(0x247A56);
+            }
+
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0x8A6727);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              if (id(photon_msc).is_host_connected()) {
+                return lv_color_hex(0x247A56);
+              }
+
+              return lv_color_hex(0x8A6727);
+            }
+
+            return lv_color_hex(0x2C5C9E);
+
+      - lvgl.widget.update:
+          id: btn_usb_toggle
+          bg_color: !lambda |-
+            if (id(photon_upload).is_upload_active()) {
+              return lv_color_hex(0x26364D);
+            }
+
+            if (!id(photon_msc).is_ready() ||
+                (!id(photon_msc).is_usb_mode() &&
+                 !id(photon_sd).is_mounted())) {
+              return lv_color_hex(0x8B3040);
+            }
+
+            if (id(photon_msc).is_usb_mode() &&
+                id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0x26364D);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xA36B12);
+            }
+
+            return lv_color_hex(0x246BFD);
+
+      # ======================================================
+      # PAGINA DETTAGLI MICROSD / USB
+      # ======================================================
+      - lvgl.label.update:
+          id: lbl_detail_mode
+          text: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return std::string("ERRORE");
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("USB");
+            }
+
+            return std::string("LOCALE");
+
+          text_color: !lambda |-
+            if (!id(photon_msc).is_ready()) {
+              return lv_color_hex(0xFF6374);
+            }
+
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            return lv_color_hex(0x8FC1FF);
+
+      - lvgl.label.update:
+          id: lbl_detail_sd_status
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("ALLA PHOTON");
+            }
+
+            if (id(photon_sd).is_mounted()) {
+              return std::string("MONTATA");
+            }
+
+            return std::string("NON DISPONIBILE");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return lv_color_hex(0xF2B84B);
+            }
+
+            if (id(photon_sd).is_mounted()) {
+              return lv_color_hex(0x39E58C);
+            }
+
+            return lv_color_hex(0xFF6374);
+
+      - lvgl.label.update:
+          id: lbl_detail_host_status
+          text: !lambda |-
+            if (id(photon_msc).is_host_connected()) {
+              return std::string("COLLEGATO");
+            }
+
+            return std::string("NON COLLEGATO");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_host_connected()) {
+              return lv_color_hex(0x39E58C);
+            }
+
+            return lv_color_hex(0x7C8798);
+
+      - lvgl.label.update:
+          id: lbl_detail_card_name
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("MicroSD assegnata all'host USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("Scheda non disponibile");
+            }
+
+            const auto name = id(photon_sd).get_card_name();
+            if (name.empty()) {
+              return std::string("microSD");
+            }
+
+            return name;
+
+      - lvgl.label.update:
+          id: lbl_detail_capacity
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("-- MB");
+            }
+
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f MB",
+              id(photon_sd).get_total_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_free
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("-- MB");
+            }
+
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f MB",
+              id(photon_sd).get_free_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_file_count
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("--");
+            }
+
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu",
+              static_cast<unsigned long>(id(photon_sd).get_file_count())
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_pw0_count
+          text: !lambda |-
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("--");
+            }
+
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu",
+              static_cast<unsigned long>(id(photon_sd).get_pw0_count())
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_detail_file_list
+          text: !lambda |-
+            if (id(photon_msc).is_usb_mode()) {
+              return std::string("Elenco non disponibile mentre la microSD è esposta via USB");
+            }
+
+            if (!id(photon_sd).is_mounted()) {
+              return std::string("MicroSD non disponibile");
+            }
+
+            const auto files = id(photon_sd).get_file_list();
+            if (files.empty()) {
+              return std::string("Nessun file .pw0");
+            }
+
+            return files;
+
+      - lvgl.label.update:
+          id: lbl_detail_error
+          text: !lambda |-
+            const auto usb_error = id(photon_msc).get_last_error();
+            if (!usb_error.empty()) {
+              return std::string("USB: ") + usb_error;
+            }
+
+            const auto sd_error = id(photon_sd).get_last_error();
+            if (!sd_error.empty()) {
+              return std::string("SD: ") + sd_error;
+            }
+
+            return std::string("Nessun errore");
+
+      # ======================================================
+      # PAGINA MONITOR USB READ10
+      # ======================================================
+      - lvgl.label.update:
+          id: lbl_monitor_badge
+          text: !lambda |-
+            if (id(photon_msc).is_read_active()) {
+              return std::string("READ10");
+            }
+            if (id(photon_msc).is_read_session_active()) {
+              return std::string("SESSIONE");
+            }
+            return std::string("ATTESA");
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_read_active()) {
+              return lv_color_hex(0x39E58C);
+            }
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0xF2B84B);
+            }
+            return lv_color_hex(0x7C8798);
+
+      - lvgl.widget.update:
+          id: box_monitor_state
+          border_color: !lambda |-
+            if (id(photon_msc).is_read_active()) {
+              return lv_color_hex(0x247A56);
+            }
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0x8A6727);
+            }
+            return lv_color_hex(0x26364D);
+
+      - lvgl.label.update:
+          id: lbl_monitor_state
+          text: !lambda |-
+            return id(photon_msc).get_read_monitor_status();
+
+          text_color: !lambda |-
+            if (id(photon_msc).is_read_active()) {
+              return lv_color_hex(0x39E58C);
+            }
+            if (id(photon_msc).is_read_session_active()) {
+              return lv_color_hex(0xF2B84B);
+            }
+            return lv_color_hex(0xFFFFFF);
+
+      - lvgl.label.update:
+          id: lbl_monitor_lba
+          text: !lambda |-
+            char buffer[32];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu",
+              static_cast<unsigned long>(
+                id(photon_msc).get_last_read_lba()
+              )
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_last
+          text: !lambda |-
+            return id(photon_msc).get_last_read_summary();
+
+      - lvgl.label.update:
+          id: lbl_monitor_rate
+          text: !lambda |-
+            char buffer[80];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.2f READ/s   |   %.2f KiB/s",
+              id(photon_msc).get_reads_per_second(),
+              id(photon_msc).get_kib_per_second()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_total
+          text: !lambda |-
+            char buffer[90];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%lu READ   |   %.3f MB",
+              static_cast<unsigned long>(
+                id(photon_msc).get_read_count()
+              ),
+              id(photon_msc).get_total_read_mb()
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_session
+          text: !lambda |-
+            const uint32_t seconds =
+                id(photon_msc).get_current_session_duration_ms() / 1000U;
+            const uint32_t hours = seconds / 3600U;
+            const uint32_t minutes = (seconds % 3600U) / 60U;
+            const uint32_t remain = seconds % 60U;
+
+            char buffer[90];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "SESSIONE %lu   |   %02lu:%02lu:%02lu",
+              static_cast<unsigned long>(
+                id(photon_msc).get_read_session_count()
+              ),
+              static_cast<unsigned long>(hours),
+              static_cast<unsigned long>(minutes),
+              static_cast<unsigned long>(remain)
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_pattern
+          text: !lambda |-
+            char buffer[100];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.1f%% sequenziale   |   %lu salti",
+              id(photon_msc).get_sequential_percent(),
+              static_cast<unsigned long>(
+                id(photon_msc).get_jump_count()
+              )
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_latency
+          text: !lambda |-
+            char buffer[100];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%.3f ms   |   max %.3f ms",
+              id(photon_msc).get_last_read_duration_us() / 1000.0f,
+              id(photon_msc).get_max_read_duration_us() / 1000.0f
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_monitor_dropped
+          text: !lambda |-
+            const uint32_t dropped =
+                id(photon_msc).get_dropped_read_events();
+
+            if (dropped == 0) {
+              return std::string("TRACE COMPLETA - NESSUN EVENTO PERSO");
+            }
+
+            char buffer[70];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "ATTENZIONE: %lu EVENTI TRACE PERSI",
+              static_cast<unsigned long>(dropped)
+            );
+            return std::string(buffer);
+
+          text_color: !lambda |-
+            if (id(photon_msc).get_dropped_read_events() == 0) {
+              return lv_color_hex(0x7C8798);
+            }
+            return lv_color_hex(0xFF6374);
+
+      # ======================================================
+      # PAGINA STAMPA - PROFILO REALE E AVANZAMENTO DEMO
+      # ======================================================
+      # Metadati e sagoma arrivano dal vero file PW0. In questa versione
+      # il layer corrente resta ancora pilotato dai pulsanti demo.
+      - lambda: |-
+          if (id(photon_pw0).is_ready()) {
+            const uint32_t total = std::max<uint32_t>(1U, id(photon_pw0).get_layer_count());
+            id(print_ui_total_layers) = total;
+            id(print_ui_layer_height_mm) = id(photon_pw0).get_layer_height_mm();
+            id(print_ui_estimated_seconds) = static_cast<uint32_t>(
+                id(photon_pw0).get_estimated_print_seconds() + 0.5f);
+            id(print_ui_current_layer) = std::min(id(print_ui_current_layer), total);
+            id(print_ui_elapsed_seconds) = std::min(
+                id(print_ui_elapsed_seconds), id(print_ui_estimated_seconds));
+          }
+
+      - lvgl.label.update:
+          id: lbl_print_source
+          text: !lambda |-
+            if (id(photon_pw0).is_ready()) return std::string("PW0");
+            if (id(photon_pw0).is_analyzing()) return std::string("ANALISI");
+            if (id(photon_pw0).has_error()) return std::string("ERRORE");
+            return std::string("ATTESA");
+          text_color: !lambda |-
+            if (id(photon_pw0).is_ready()) return lv_color_hex(0x39E58C);
+            if (id(photon_pw0).has_error()) return lv_color_hex(0xFF6374);
+            return lv_color_hex(0xF2B84B);
+
+      - lvgl.label.update:
+          id: lbl_print_filename
+          text: !lambda |-
+            if (id(photon_pw0).is_ready()) {
+              return id(photon_pw0).get_file_name();
+            }
+            if (id(photon_pw0).is_analyzing()) {
+              char buffer[64];
+              snprintf(buffer, sizeof(buffer), "Analisi PW0 %.0f%%",
+                       id(photon_pw0).get_progress_percent());
+              return std::string(buffer);
+            }
+            const auto error = id(photon_pw0).get_last_error();
+            return error.empty() ? std::string("Nessun profilo PW0 disponibile") : error;
+
+      - lvgl.label.update:
+          id: lbl_print_height
+          text: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const uint32_t current = std::min(id(print_ui_current_layer), total);
+            const float z = current * id(print_ui_layer_height_mm);
+            char buffer[32];
+            snprintf(buffer, sizeof(buffer), "%.2f mm", z);
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_total_height
+          text: !lambda |-
+            const float z = id(print_ui_total_layers) * id(print_ui_layer_height_mm);
+            char buffer[32];
+            snprintf(buffer, sizeof(buffer), "%.2f mm", z);
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_layer
+          text: !lambda |-
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "Layer %lu / %lu",
+              static_cast<unsigned long>(id(print_ui_current_layer)),
+              static_cast<unsigned long>(id(print_ui_total_layers))
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_elapsed
+          text: !lambda |-
+            const uint32_t seconds = id(print_ui_elapsed_seconds);
+            const uint32_t hours = seconds / 3600U;
+            const uint32_t minutes = (seconds % 3600U) / 60U;
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%02lu:%02lu",
+              static_cast<unsigned long>(hours),
+              static_cast<unsigned long>(minutes)
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_estimated
+          text: !lambda |-
+            const uint32_t seconds = id(print_ui_estimated_seconds);
+            const uint32_t hours = seconds / 3600U;
+            const uint32_t minutes = (seconds % 3600U) / 60U;
+            char buffer[20];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "%02lu:%02lu",
+              static_cast<unsigned long>(hours),
+              static_cast<unsigned long>(minutes)
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_remaining
+          text: !lambda |-
+            const uint32_t elapsed = id(print_ui_elapsed_seconds);
+            const uint32_t estimated = id(print_ui_estimated_seconds);
+            const uint32_t seconds = estimated > elapsed ? estimated - elapsed : 0U;
+            const uint32_t hours = seconds / 3600U;
+            const uint32_t minutes = (seconds % 3600U) / 60U;
+            char buffer[40];
+            snprintf(
+              buffer,
+              sizeof(buffer),
+              "RIMANENTE  %02lu:%02lu",
+              static_cast<unsigned long>(hours),
+              static_cast<unsigned long>(minutes)
+            );
+            return std::string(buffer);
+
+      - lvgl.label.update:
+          id: lbl_print_percent
+          text: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const uint32_t current = std::min(id(print_ui_current_layer), total);
+            const float percent = current * 100.0f / total;
+            char buffer[20];
+            snprintf(buffer, sizeof(buffer), "%.1f%%", percent);
+            return std::string(buffer);
+
+      - lvgl.bar.update:
+          id: bar_print_progress
+          value: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const uint32_t current = std::min(id(print_ui_current_layer), total);
+            return static_cast<int>((current * 100U + total / 2U) / total);
+          animated: true
+
+      # Il piatto parte vicino alla vaschetta e sale con l'avanzamento.
+      - lvgl.widget.update:
+          id: box_print_head
+          y: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const float progress = std::min(1.0f, id(print_ui_current_layer) / static_cast<float>(total));
+            return 137 - static_cast<int>(progress * 110.0f + 0.5f);
+
+      - lvgl.widget.update:
+          id: box_print_connector
+          y: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const float progress = std::min(1.0f, id(print_ui_current_layer) / static_cast<float>(total));
+            return 162 - static_cast<int>(progress * 110.0f + 0.5f);
+
+      - lvgl.widget.update:
+          id: box_build_plate
+          y: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const float progress = std::min(1.0f, id(print_ui_current_layer) / static_cast<float>(total));
+            return 174 - static_cast<int>(progress * 110.0f + 0.5f);
+
+      - lvgl.widget.update:
+          id: canvas_print_profile
+          y: !lambda |-
+            const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+            const float progress = std::min(1.0f, id(print_ui_current_layer) / static_cast<float>(total));
+            const int plate_y = 174 - static_cast<int>(progress * 110.0f + 0.5f);
+            return plate_y + 7;
+
+      # Disegna la vera proiezione laterale del PW0. La tela completa si
+      # sposta con il piatto; vengono rivelate solo le righe già stampate,
+      # così il bordo inferiore resta visivamente vicino alla vaschetta.
+      - lambda: |-
+          static uint32_t last_generation = 0xFFFFFFFFU;
+          static uint16_t last_visible_rows = 0xFFFFU;
+          static bool last_ready = false;
+
+          const bool ready = id(photon_pw0).is_ready();
+          const uint32_t generation = id(photon_pw0).get_profile_generation();
+          const uint16_t width = id(photon_pw0).get_profile_width();
+          const uint16_t height = id(photon_pw0).get_profile_height();
+          const uint32_t total = std::max<uint32_t>(1U, id(print_ui_total_layers));
+          const uint32_t current = std::min(id(print_ui_current_layer), total);
+          const uint16_t visible_rows = ready
+              ? static_cast<uint16_t>(std::min<uint32_t>(
+                    height, (current * static_cast<uint32_t>(height) + total - 1U) / total))
+              : 0U;
+
+          if (ready == last_ready && generation == last_generation &&
+              visible_rows == last_visible_rows) {
+            return;
+          }
+
+          lv_canvas_fill_bg(id(canvas_print_profile), lv_color_hex(0x000000), LV_OPA_TRANSP);
+          if (ready) {
+            for (uint16_t y = 0; y < visible_rows; y++) {
+              for (uint16_t x = 0; x < width; x++) {
+                if (id(photon_pw0).get_profile_pixel(x, y)) {
+                  lv_canvas_set_px(id(canvas_print_profile), x, y,
+                                   lv_color_hex(0x8FC1FF), LV_OPA_COVER);
+                }
+              }
+            }
+          }
+          lv_obj_invalidate(id(canvas_print_profile));
+          last_ready = ready;
+          last_generation = generation;
+          last_visible_rows = visible_rows;
+
+
+esphome:
+  name: photon-zero-remote-controller
+  friendly_name: Photon Zero Remote Controller
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: Photon Zero Rem Fallback Hotspot
+    password: !secret fallback_password
+
+captive_portal:
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+  
+external_components:
+  - source:
+      type: local
+      path: my_components
+    components:
+      - photon_sd_card
+      - photon_usb_msc
+      - photon_network_upload
+      - photon_pw0_analyzer
+
+photon_sd_card:
+  id: photon_sd
+  mount_path: /sdcard
+  mosi_pin: 1
+  miso_pin: 3
+  clk_pin: 2
+  cs_pin: 41
+  frequency: 10000
+  max_files: 8
+  retry_interval: 15s
+  refresh_interval: 30s
+  
+photon_usb_msc:
+  id: photon_msc
+  sd_card_id: photon_sd
+  reconnect_delay: 2s
+  msc_buffer_size: 8192
+  read_monitor: true
+  read_activity_timeout: 2s
+  read_session_timeout: 90s
+  read_log_interval: 5s
+  log_individual_reads: true
+
+photon_network_upload:
+  id: photon_upload
+  sd_card_id: photon_sd
+  usb_msc_id: photon_msc
+  port: 8080
+  max_upload_size: 450MB
+  buffer_size: 8192
+  overwrite_existing: true
+  upload_token: !secret photon_upload_token
+
+# Analizza il PW0 quando la microSD è disponibile al controller.
+# Costruisce un profilo laterale reale direttamente dalle immagini dei layer.
+photon_pw0_analyzer:
+  id: photon_pw0
+  sd_card_id: photon_sd
+  auto_analyze: true
+  rescan_interval: 30s
+  profile_width: 118
+  profile_height: 110
+  projection: AUTO
+  machine_overhead: 660ms
+  loop_budget: 12ms
+
+tinyusb:
+  usb_manufacturer_str: "Photon Zero Smart"
+  usb_product_str: "Photon Smart USB"
+  usb_serial_str: !secret usb_serial
+  usb_vendor_id: 0x303A
+  usb_product_id: 0x4001
+  
+button:
+  - platform: restart
+    name: "Riavvia controller"
+  - platform: template
+    name: "Photon aggiorna microSD"
+    icon: mdi:refresh
+    on_press:
+      - lambda: |-
+          id(photon_sd).refresh();
+  - platform: template
+    name: "Photon test microSD"
+    icon: mdi:database-check
+    on_press:
+      - lambda: |-
+          id(photon_sd).run_read_write_test();
+  - platform: template
+    name: "Photon mostra microSD via USB"
+    icon: mdi:usb-flash-drive
+    on_press:
+      - lambda: |-
+          id(photon_msc).request_usb_mode();
+  - platform: template
+    name: "Photon restituisci microSD a ESPHome"
+    icon: mdi:folder-refresh
+    on_press:
+      - lambda: |-
+          id(photon_msc).request_app_mode();
+  - platform: template
+    name: "Photon azzera monitor letture USB"
+    icon: mdi:restart
+    on_press:
+      - lambda: |-
+          id(photon_msc).request_read_monitor_reset();
+
+  - platform: template
+    name: "Photon mostra pagina stampa demo"
+    icon: mdi:printer-3d-nozzle
+    on_press:
+      - lvgl.page.show:
+          id: page_print_monitor
+          animation: FADE_IN
+          time: 180ms
+
+  - platform: template
+    name: "Photon avanza demo stampa"
+    icon: mdi:skip-next
+    on_press:
+      - lambda: |-
+          const uint32_t total = id(print_ui_total_layers);
+          id(print_ui_current_layer) = std::min(
+            total,
+            id(print_ui_current_layer) + 10U
+          );
+          id(print_ui_elapsed_seconds) = std::min(
+            id(print_ui_estimated_seconds),
+            id(print_ui_elapsed_seconds) + 177U
+          );
+
+  - platform: template
+    name: "Photon reset demo stampa"
+    icon: mdi:restore
+    on_press:
+      - lambda: |-
+          id(print_ui_current_layer) = 213U;
+          id(print_ui_elapsed_seconds) = 3960U;
+
+  - platform: template
+    name: "Photon analizza file PW0"
+    icon: mdi:cube-scan
+    on_press:
+      - lambda: |-
+          id(photon_pw0).request_analyze();
+
+
+binary_sensor:
+  - platform: template
+    name: "Photon microSD montata"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_sd).is_mounted();
+  - platform: template
+    name: "Photon USB MSC pronta"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_msc).is_ready();
+  - platform: template
+    name: "Photon microSD esposta via USB"
+    icon: mdi:usb-flash-drive
+    lambda: |-
+      return id(photon_msc).is_usb_mode();
+  - platform: template
+    name: "Photon microSD disponibile a ESPHome"
+    icon: mdi:micro-sd
+    lambda: |-
+      return id(photon_msc).is_app_mode();
+  - platform: template
+    name: "Photon host USB collegato"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_msc).is_host_connected();
+  - platform: template
+    name: "Photon lettura USB attiva"
+    icon: mdi:database-arrow-down
+    lambda: |-
+      return id(photon_msc).is_read_active();
+  - platform: template
+    name: "Photon sessione lettura USB"
+    icon: mdi:timeline-clock-outline
+    lambda: |-
+      return id(photon_msc).is_read_session_active();
+
+  - platform: template
+    name: "Photon server caricamento rete"
+    device_class: connectivity
+    lambda: |-
+      return id(photon_upload).is_server_running();
+  - platform: template
+    name: "Photon caricamento rete attivo"
+    icon: mdi:upload-network
+    lambda: |-
+      return id(photon_upload).is_upload_active();
+
+  - platform: template
+    name: "Photon profilo PW0 pronto"
+    icon: mdi:cube-outline
+    lambda: |-
+      return id(photon_pw0).is_ready();
+
+  - platform: template
+    name: "Photon analisi PW0 attiva"
+    icon: mdi:cube-scan
+    lambda: |-
+      return id(photon_pw0).is_analyzing();
+
+sensor:
+  - platform: uptime
+    name: "Tempo di attività"
+    update_interval: 30s
+  - platform: wifi_signal
+    name: "Segnale Wi-Fi"
+    update_interval: 30s
+  - platform: template
+    name: "Photon microSD capacità"
+    icon: mdi:micro-sd
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_total_mb();
+  - platform: template
+    name: "Photon microSD spazio libero"
+    icon: mdi:harddisk
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_free_mb();
+  - platform: template
+    name: "Photon microSD spazio usato"
+    icon: mdi:chart-donut
+    unit_of_measurement: "MB"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_used_mb();
+  - platform: template
+    name: "Photon microSD file totali"
+    icon: mdi:file-multiple
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_file_count();
+  - platform: template
+    name: "Photon file PW0"
+    icon: mdi:printer-3d
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_pw0_count();
+  - platform: template
+    name: "Photon cambi modalità USB"
+    icon: mdi:swap-horizontal
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_switch_count();
+
+  - platform: template
+    name: "Photon READ10 ultimo LBA"
+    icon: mdi:numeric
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_last_read_lba();
+  - platform: template
+    name: "Photon READ10 ultimi byte"
+    icon: mdi:database-arrow-down
+    unit_of_measurement: "B"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_last_read_bytes();
+  - platform: template
+    name: "Photon READ10 conteggio"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_read_count();
+  - platform: template
+    name: "Photon READ10 dati totali"
+    icon: mdi:database
+    unit_of_measurement: "MB"
+    accuracy_decimals: 3
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_total_read_mb();
+  - platform: template
+    name: "Photon READ10 frequenza"
+    icon: mdi:speedometer
+    unit_of_measurement: "read/s"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_reads_per_second();
+  - platform: template
+    name: "Photon READ10 velocità"
+    icon: mdi:download-network-outline
+    unit_of_measurement: "KiB/s"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_kib_per_second();
+  - platform: template
+    name: "Photon READ10 durata sessione"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_current_session_duration_ms() / 1000.0f;
+  - platform: template
+    name: "Photon READ10 sessioni"
+    icon: mdi:timeline-clock-outline
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_read_session_count();
+  - platform: template
+    name: "Photon READ10 sequenziale"
+    icon: mdi:arrow-right-bold
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_sequential_percent();
+  - platform: template
+    name: "Photon READ10 salti"
+    icon: mdi:swap-horizontal-bold
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_jump_count();
+  - platform: template
+    name: "Photon READ10 latenza"
+    icon: mdi:timer-sand
+    unit_of_measurement: "ms"
+    accuracy_decimals: 3
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_last_read_duration_us() / 1000.0f;
+  - platform: template
+    name: "Photon READ10 latenza massima"
+    icon: mdi:timer-alert-outline
+    unit_of_measurement: "ms"
+    accuracy_decimals: 3
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_max_read_duration_us() / 1000.0f;
+  - platform: template
+    name: "Photon READ10 eventi persi"
+    icon: mdi:alert-outline
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: |-
+      return id(photon_msc).get_dropped_read_events();
+
+  - platform: template
+    name: "Photon caricamento avanzamento"
+    icon: mdi:progress-upload
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_progress_percent();
+  - platform: template
+    name: "Photon caricamento ricevuto"
+    icon: mdi:download-network
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_received_mb();
+  - platform: template
+    name: "Photon caricamento dimensione file"
+    icon: mdi:file-outline
+    unit_of_measurement: "MB"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_expected_mb();
+  - platform: template
+    name: "Photon caricamenti completati"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_success_count();
+  - platform: template
+    name: "Photon errori caricamento"
+    icon: mdi:alert-circle-outline
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_error_count();
+  - platform: template
+    name: "Photon durata ultimo caricamento"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      return id(photon_upload).get_last_duration_ms() / 1000.0f;
+
+  - platform: template
+    name: "Photon analisi PW0 avanzamento"
+    icon: mdi:progress-clock
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      return id(photon_pw0).get_progress_percent();
+
+  - platform: template
+    name: "Photon PW0 layer totali"
+    icon: mdi:layers-triple
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_pw0).get_layer_count();
+
+  - platform: template
+    name: "Photon PW0 altezza totale"
+    icon: mdi:arrow-expand-vertical
+    unit_of_measurement: "mm"
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: |-
+      return id(photon_pw0).get_total_height_mm();
+
+  - platform: template
+    name: "Photon PW0 tempo stimato"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return id(photon_pw0).get_estimated_print_seconds();
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      id: photon_ip_address
+      name: "Indirizzo IP"
+    ssid:
+      name: "Rete Wi-Fi"
+    mac_address:
+      name: "Indirizzo MAC"
+  - platform: template
+    name: "Photon microSD nome"
+    icon: mdi:micro-sd
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_card_name();
+  - platform: template
+    name: "Photon elenco file PW0"
+    icon: mdi:format-list-bulleted
+    update_interval: 10s
+    lambda: |-
+      return id(photon_sd).get_file_list();
+  - platform: template
+    name: "Photon microSD ultimo errore"
+    icon: mdi:alert-circle-outline
+    update_interval: 5s
+    lambda: |-
+      const auto value = id(photon_sd).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+  - platform: template
+    name: "Photon microSD test"
+    icon: mdi:test-tube
+    update_interval: 5s
+    lambda: |-
+      return id(photon_sd).get_test_result();
+  - platform: template
+    name: "Photon stato USB MSC"
+    icon: mdi:usb
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_status();
+  - platform: template
+    name: "Photon ultimo errore USB MSC"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_msc).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+  - platform: template
+    name: "Photon stato monitor READ10"
+    icon: mdi:database-eye-outline
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_read_monitor_status();
+  - platform: template
+    name: "Photon ultima READ10"
+    icon: mdi:format-list-numbered
+    update_interval: 1s
+    lambda: |-
+      return id(photon_msc).get_last_read_summary();
+
+  - platform: template
+    name: "Photon stato caricamento rete"
+    icon: mdi:upload-network
+    update_interval: 1s
+    lambda: |-
+      return id(photon_upload).get_status();
+  - platform: template
+    name: "Photon ultimo file caricato"
+    icon: mdi:file-check-outline
+    update_interval: 2s
+    lambda: |-
+      return id(photon_upload).get_last_filename();
+  - platform: template
+    name: "Photon ultimo errore caricamento"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_upload).get_last_error();
+      if (value.empty()) {
+        return std::string("Nessun errore");
+      }
+      return value;
+
+  - platform: template
+    name: "Photon stato analisi PW0"
+    icon: mdi:cube-scan
+    update_interval: 1s
+    lambda: |-
+      return id(photon_pw0).get_status();
+
+  - platform: template
+    name: "Photon file PW0 analizzato"
+    icon: mdi:file-cad
+    update_interval: 2s
+    lambda: |-
+      return id(photon_pw0).get_file_name();
+
+  - platform: template
+    name: "Photon proiezione PW0"
+    icon: mdi:axis-arrow
+    update_interval: 5s
+    lambda: |-
+      return id(photon_pw0).get_projection_name();
+
+  - platform: template
+    name: "Photon errore analisi PW0"
+    icon: mdi:alert-circle-outline
+    update_interval: 2s
+    lambda: |-
+      const auto value = id(photon_pw0).get_last_error();
+      return value.empty() ? std::string("Nessun errore") : value;
+
+# Bus QSPI del display AMOLED
+spi:
+  id: display_qspi
+  type: quad
+  clk_pin: GPIO38
+  data_pins:
+    - GPIO4
+    - GPIO5
+    - GPIO6
+    - GPIO7
+  interface: hardware
+
+i2c:
+  id: onboard_i2c
+  sda: GPIO15
+  scl: GPIO14
+  frequency: 400kHz
+  scan: false
+
+touchscreen:
+  platform: cst9220
+  id: amoled_touch
+  i2c_id: onboard_i2c
+  interrupt_pin: GPIO11
+  reset_pin: GPIO40
+  display: amoled_display
+
+# Display Waveshare AMOLED 2.16"
+display:
+  - platform: mipi_spi
+    id: amoled_display
+    model: WAVESHARE-ESP32-S3-TOUCH-AMOLED-2.16
+    spi_id: display_qspi
+    brightness: 160
+    auto_clear_enabled: false
+    update_interval: never
+
+# ============================================================
+# PHOTON ZERO SMART - PAGINA LVGL USB v0.2
+#
+# Sostituisce interamente il blocco
+
+lvgl:
+  displays:
+    - amoled_display
+
+  touchscreens:
+    - touchscreen_id: amoled_touch
+
+  rotation: 180
+  buffer_size: 12%
+  bg_color: 0x05070B
+  page_wrap: false
+
+  theme:
+    dark_mode: true
+
+  pages:
+    # ========================================================
+    # PAGINA 1 - HOME SEMPLIFICATA
+    # Un solo grande comando alterna modalità locale e USB.
+    # Swipe a destra: dettagli microSD / USB.
+    # ========================================================
+    - id: page_photon_home
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_right:
+        - lvgl.page.show:
+            id: page_sd_details
+            animation: MOVE_RIGHT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 22
+            y: 18
+            width: 320
+            text: "PHOTON ZERO"
+            text_font: montserrat_26
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 49
+            width: 320
+            text: "SMART CONTROLLER"
+            text_font: montserrat_12
+            text_color: 0x70809A
+
+        # Indirizzo del server per il caricamento dei file .pw0
+        - label:
+            id: lbl_home_upload_address
+            x: 22
+            y: 70
+            width: 436
+            text: "CARICA: rete non disponibile"
+            text_font: montserrat_10
+            text_color: 0x4F8DFF
+            text_align: CENTER
+            long_mode: DOT
+
+        # Stato essenziale
+        - obj:
+            id: box_home_status
+            x: 22
+            y: 92
+            width: 436
+            height: 162
+            radius: 28
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 2
+            border_color: 0x2C5C9E
+            pad_all: 18
+
+            widgets:
+              - label:
+                  x: 0
+                  y: 8
+                  width: 400
+                  text: "STATO"
+                  text_font: montserrat_10
+                  text_color: 0x70809A
+                  text_align: CENTER
+
+              - label:
+                  id: lbl_home_status
+                  x: 0
+                  y: 42
+                  width: 400
+                  text: "INIZIALIZZAZIONE..."
+                  text_font: montserrat_24
+                  text_color: 0xF2B84B
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_home_detail
+                  x: 10
+                  y: 88
+                  width: 380
+                  text: "Attendere"
+                  text_font: montserrat_12
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: WRAP
+
+        # Unico comando della home
+        - button:
+            id: btn_usb_toggle
+            x: 22
+            y: 278
+            width: 436
+            height: 132
+            radius: 28
+            bg_color: 0x246BFD
+            border_width: 0
+            shadow_width: 0
+
+            pressed:
+              bg_color: 0x174CB7
+
+            widgets:
+              - label:
+                  id: lbl_home_action
+                  x: 12
+                  y: 34
+                  width: 412
+                  text: "MOSTRA ALLA PHOTON"
+                  text_font: montserrat_22
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_home_action_detail
+                  x: 12
+                  y: 78
+                  width: 412
+                  text: "Espone la microSD come memoria USB"
+                  text_font: montserrat_10
+                  text_color: 0xDDE8FF
+                  text_align: CENTER
+                  long_mode: DOT
+
+            on_click:
+              - lambda: |-
+                  // Un solo comando: se la microSD è già esposta,
+                  // la restituisce al controller; altrimenti la
+                  // espone alla Photon Zero.
+                  if (id(photon_upload).is_upload_active()) {
+                    ESP_LOGW(
+                      "photon_ui",
+                      "Comando USB ignorato: caricamento rete in corso"
+                    );
+                    return;
+                  }
+
+                  if (id(photon_msc).is_usb_mode() &&
+                      id(photon_msc).is_read_session_active()) {
+                    ESP_LOGW(
+                      "photon_ui",
+                      "Rilascio USB ignorato: sessione READ10 attiva"
+                    );
+                    return;
+                  }
+
+                  if (id(photon_msc).is_usb_mode()) {
+                    id(photon_msc).request_app_mode();
+                  } else {
+                    id(photon_msc).request_usb_mode();
+                  }
+
+        - label:
+            id: lbl_home_note
+            x: 22
+            y: 430
+            width: 436
+            text: "Scorri a destra per i dettagli della scheda"
+            text_font: montserrat_10
+            text_color: 0x7C8798
+            text_align: CENTER
+            long_mode: DOT
+
+        - label:
+            x: 22
+            y: 456
+            width: 436
+            text: "DETTAGLI SCHEDA  >"
+            text_font: montserrat_10
+            text_color: 0x4F8DFF
+            text_align: CENTER
+
+    # ========================================================
+    # PAGINA 2 - DETTAGLI MICROSD / USB
+    # Swipe a sinistra: ritorno alla home.
+    # ========================================================
+    - id: page_sd_details
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_left:
+        - lvgl.page.show:
+            id: page_photon_home
+            animation: MOVE_LEFT
+            time: 250ms
+
+      on_swipe_right:
+        - lvgl.page.show:
+            id: page_usb_read_monitor
+            animation: MOVE_RIGHT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 22
+            y: 16
+            width: 300
+            text: "DETTAGLI SCHEDA"
+            text_font: montserrat_22
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 45
+            width: 300
+            text: "MICROSD E CONNESSIONE USB"
+            text_font: montserrat_10
+            text_color: 0x70809A
+
+        - obj:
+            x: 344
+            y: 18
+            width: 114
+            height: 38
+            radius: 19
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 0
+
+            widgets:
+              - label:
+                  id: lbl_detail_mode
+                  align: CENTER
+                  text: "LOCALE"
+                  text_font: montserrat_10
+                  text_color: 0x8FC1FF
+
+        # Stato microSD
+        - obj:
+            x: 22
+            y: 78
+            width: 210
+            height: 72
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  text: "MICROSD"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_sd_status
+                  y: 28
+                  width: 184
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Stato host USB
+        - obj:
+            x: 248
+            y: 78
+            width: 210
+            height: 72
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  text: "HOST USB"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_host_status
+                  y: 28
+                  width: 184
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Nome scheda
+        - obj:
+            x: 22
+            y: 162
+            width: 436
+            height: 54
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "SCHEDA"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_card_name
+                  x: 0
+                  y: 20
+                  width: 412
+                  text: "--"
+                  text_font: montserrat_12
+                  text_color: 0xFFFFFF
+                  long_mode: DOT
+
+        # Capacità e spazio libero
+        - obj:
+            x: 22
+            y: 228
+            width: 210
+            height: 62
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "CAPACITÀ"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_capacity
+                  y: 23
+                  width: 185
+                  text: "-- MB"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        - obj:
+            x: 248
+            y: 228
+            width: 210
+            height: 62
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "SPAZIO LIBERO"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_free
+                  y: 23
+                  width: 185
+                  text: "-- MB"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        # Conteggi file
+        - obj:
+            x: 22
+            y: 302
+            width: 210
+            height: 56
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE TOTALI"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_file_count
+                  y: 20
+                  width: 185
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        - obj:
+            x: 248
+            y: 302
+            width: 210
+            height: 56
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE PW0"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_pw0_count
+                  y: 20
+                  width: 185
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+
+        # Elenco file .pw0
+        - obj:
+            x: 22
+            y: 370
+            width: 436
+            height: 72
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "FILE .PW0"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_detail_file_list
+                  x: 0
+                  y: 19
+                  width: 412
+                  height: 38
+                  text: "Nessun file .pw0"
+                  text_font: montserrat_10
+                  text_color: 0xFFFFFF
+                  long_mode: WRAP
+
+        # Ultimo errore, molto compatto
+        - label:
+            id: lbl_detail_error
+            x: 22
+            y: 449
+            width: 330
+            text: "Nessun errore"
+            text_font: montserrat_8
+            text_color: 0x7C8798
+            long_mode: DOT
+
+        - label:
+            x: 22
+            y: 449
+            width: 150
+            text: "<  HOME"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: LEFT
+
+        - label:
+            x: 248
+            y: 449
+            width: 210
+            text: "MONITOR USB  >"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: RIGHT
+
+
+    # ========================================================
+    # PAGINA 3 - USB READ10 MONITOR
+    # Swipe a sinistra: dettagli microSD / USB.
+    # I dati sono grezzi: la correlazione con layer e percentuale
+    # verrà aggiunta dopo la prima acquisizione reale.
+    # ========================================================
+    - id: page_usb_read_monitor
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_left:
+        - lvgl.page.show:
+            id: page_sd_details
+            animation: MOVE_LEFT
+            time: 250ms
+
+      on_swipe_right:
+        - lvgl.page.show:
+            id: page_print_monitor
+            animation: MOVE_RIGHT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 22
+            y: 16
+            width: 310
+            text: "USB READ MONITOR"
+            text_font: montserrat_22
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 45
+            width: 320
+            text: "ATTIVITÀ MSC READ10 DELLA PHOTON"
+            text_font: montserrat_9
+            text_color: 0x70809A
+
+        - obj:
+            x: 344
+            y: 18
+            width: 114
+            height: 38
+            radius: 19
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 0
+
+            widgets:
+              - label:
+                  id: lbl_monitor_badge
+                  align: CENTER
+                  text: "ATTESA"
+                  text_font: montserrat_10
+                  text_color: 0x7C8798
+
+        - obj:
+            id: box_monitor_state
+            x: 22
+            y: 78
+            width: 436
+            height: 64
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 2
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "STATO MONITOR"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_monitor_state
+                  x: 0
+                  y: 24
+                  width: 412
+                  text: "IN ATTESA"
+                  text_font: montserrat_16
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - obj:
+            x: 22
+            y: 154
+            width: 436
+            height: 104
+            radius: 20
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "ULTIMO LBA"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_monitor_lba
+                  x: 0
+                  y: 20
+                  width: 412
+                  text: "0"
+                  text_font: montserrat_32
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+
+              - label:
+                  id: lbl_monitor_last
+                  x: 0
+                  y: 67
+                  width: 412
+                  text: "Nessuna READ10 registrata"
+                  text_font: montserrat_9
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - obj:
+            x: 22
+            y: 270
+            width: 210
+            height: 66
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "VELOCITÀ"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_monitor_rate
+                  x: 0
+                  y: 25
+                  width: 186
+                  text: "0.00 READ/s"
+                  text_font: montserrat_10
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - obj:
+            x: 248
+            y: 270
+            width: 210
+            height: 66
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  text: "TOTALI"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_monitor_total
+                  x: 0
+                  y: 25
+                  width: 186
+                  text: "0 READ | 0.000 MB"
+                  text_font: montserrat_10
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - obj:
+            x: 22
+            y: 348
+            width: 436
+            height: 94
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+
+            widgets:
+              - label:
+                  id: lbl_monitor_session
+                  x: 0
+                  y: 0
+                  width: 412
+                  text: "SESSIONE 0 | 00:00:00"
+                  text_font: montserrat_10
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_monitor_pattern
+                  x: 0
+                  y: 25
+                  width: 412
+                  text: "0.0% sequenziale | 0 salti"
+                  text_font: montserrat_9
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_monitor_latency
+                  x: 0
+                  y: 48
+                  width: 412
+                  text: "0.000 ms | max 0.000 ms"
+                  text_font: montserrat_9
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: DOT
+
+              - label:
+                  id: lbl_monitor_dropped
+                  x: 0
+                  y: 70
+                  width: 412
+                  text: "TRACE COMPLETA - NESSUN EVENTO PERSO"
+                  text_font: montserrat_8
+                  text_color: 0x7C8798
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - label:
+            x: 22
+            y: 454
+            width: 200
+            text: "<  DETTAGLI SCHEDA"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: LEFT
+
+        - label:
+            x: 258
+            y: 454
+            width: 200
+            text: "STAMPA  >"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: RIGHT
+
+    # ========================================================
+    # PAGINA 4 - MONITOR GRAFICO DELLA STAMPA
+    # Metadati e profilo sono ricavati dal vero PW0. Il layer corrente è
+    # ancora simulato finché non completiamo l'associazione READ10 -> file/layer.
+    # Il piatto è sottile, parte in basso e sale progressivamente.
+    # ========================================================
+    - id: page_print_monitor
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      on_swipe_left:
+        - lvgl.page.show:
+            id: page_usb_read_monitor
+            animation: MOVE_LEFT
+            time: 250ms
+
+      on_swipe_right:
+        - lvgl.page.show:
+            id: page_photon_home
+            animation: MOVE_RIGHT
+            time: 250ms
+
+      widgets:
+        - label:
+            x: 18
+            y: 12
+            width: 330
+            text: "STAMPA IN CORSO"
+            text_font: montserrat_22
+            text_color: 0xFFFFFF
+
+        - label:
+            id: lbl_print_filename
+            x: 18
+            y: 42
+            width: 350
+            text: "scatoletta_radar_mmw_corpo_v1.pw0"
+            text_font: montserrat_9
+            text_color: 0x7C8798
+            long_mode: DOT
+
+        - obj:
+            x: 382
+            y: 14
+            width: 80
+            height: 32
+            radius: 16
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 0
+            widgets:
+              - label:
+                  id: lbl_print_source
+                  align: CENTER
+                  text: "ATTESA"
+                  text_font: montserrat_9
+                  text_color: 0xF2B84B
+
+        # ---------------- STAMPANTE STILIZZATA ----------------
+        - obj:
+            x: 18
+            y: 69
+            width: 250
+            height: 256
+            radius: 22
+            bg_color: 0xD79700
+            bg_opa: 18%
+            border_width: 2
+            border_color: 0xE4A514
+            pad_all: 0
+            scrollbar_mode: "OFF"
+
+            widgets:
+              # Colonna Z
+              - obj:
+                  x: 104
+                  y: 18
+                  width: 30
+                  height: 179
+                  radius: 5
+                  bg_color: 0x111923
+                  bg_opa: COVER
+                  border_width: 1
+                  border_color: 0x3A4657
+                  pad_all: 0
+
+              # Vite senza fine
+              - obj:
+                  x: 117
+                  y: 21
+                  width: 4
+                  height: 173
+                  radius: 2
+                  bg_color: 0xD6A333
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+
+              # Testa mobile
+              - obj:
+                  id: box_print_head
+                  x: 91
+                  y: 107
+                  width: 58
+                  height: 31
+                  radius: 6
+                  bg_color: 0x228343
+                  bg_opa: COVER
+                  border_width: 1
+                  border_color: 0x39B760
+                  pad_all: 0
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Z"
+                        text_font: montserrat_12
+                        text_color: 0xF2C94C
+
+              # Collegamento tra testa e piatto
+              - obj:
+                  id: box_print_connector
+                  x: 117
+                  y: 132
+                  width: 6
+                  height: 12
+                  radius: 2
+                  bg_color: 0x2E9A52
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+
+              # Piatto: intenzionalmente molto sottile
+              - obj:
+                  id: box_build_plate
+                  x: 61
+                  y: 144
+                  width: 118
+                  height: 7
+                  radius: 3
+                  bg_color: 0x2FB45F
+                  bg_opa: COVER
+                  border_width: 1
+                  border_color: 0x65DA8A
+                  pad_all: 0
+
+              # Profilo reale del pezzo, ricostruito dalle immagini dei layer.
+              # La prima riga è attaccata al piatto; le successive crescono
+              # verso il basso mentre l'intera tela sale insieme al piatto.
+              - canvas:
+                  id: canvas_print_profile
+                  x: 61
+                  y: 151
+                  width: 118
+                  height: 110
+                  transparent: true
+
+              # Vaschetta fissa
+              - obj:
+                  x: 29
+                  y: 181
+                  width: 192
+                  height: 43
+                  radius: 8
+                  bg_color: 0x176D36
+                  bg_opa: COVER
+                  border_width: 2
+                  border_color: 0x2FAE59
+                  pad_all: 0
+                  widgets:
+                    - label:
+                        x: 0
+                        y: 4
+                        width: 188
+                        text: "VASCHETTA RESINA"
+                        text_font: montserrat_8
+                        text_color: 0x8FE8BD
+                        text_align: CENTER
+
+              # Corpo nero della Photon Zero
+              - obj:
+                  x: 17
+                  y: 218
+                  width: 216
+                  height: 38
+                  radius: 8
+                  bg_color: 0x080B10
+                  bg_opa: COVER
+                  border_width: 1
+                  border_color: 0x26364D
+                  pad_all: 0
+                  widgets:
+                    - label:
+                        x: 0
+                        y: 9
+                        width: 212
+                        text: "PHOTON ZERO"
+                        text_font: montserrat_10
+                        text_color: 0x8FC1FF
+                        text_align: CENTER
+
+        # ---------------- DATI ALTEZZA ----------------
+        - obj:
+            x: 282
+            y: 69
+            width: 180
+            height: 112
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+            widgets:
+              - label:
+                  text: "STAMPATO"
+                  text_font: montserrat_9
+                  text_color: 0x4F8DFF
+              - label:
+                  id: lbl_print_height
+                  x: 0
+                  y: 35
+                  width: 154
+                  text: "10.65 mm"
+                  text_font: montserrat_22
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+
+        - obj:
+            x: 282
+            y: 193
+            width: 180
+            height: 132
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+            widgets:
+              - label:
+                  text: "TOTALE"
+                  text_font: montserrat_9
+                  text_color: 0x4F8DFF
+              - label:
+                  id: lbl_print_total_height
+                  x: 0
+                  y: 31
+                  width: 154
+                  text: "39.50 mm"
+                  text_font: montserrat_22
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+              - label:
+                  id: lbl_print_layer
+                  x: 0
+                  y: 91
+                  width: 154
+                  text: "Layer 213 / 790"
+                  text_font: montserrat_10
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: DOT
+
+        # ---------------- TEMPI E AVANZAMENTO ----------------
+        - obj:
+            x: 18
+            y: 337
+            width: 444
+            height: 127
+            radius: 20
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 10
+            widgets:
+              - label:
+                  x: 0
+                  y: 0
+                  width: 204
+                  text: "TRASCORSO"
+                  text_font: montserrat_8
+                  text_color: 0x4F8DFF
+                  text_align: CENTER
+              - label:
+                  id: lbl_print_elapsed
+                  x: 0
+                  y: 21
+                  width: 204
+                  text: "01:06"
+                  text_font: montserrat_24
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+
+              - obj:
+                  x: 211
+                  y: 4
+                  width: 1
+                  height: 52
+                  bg_color: 0x26364D
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+
+              - label:
+                  x: 220
+                  y: 0
+                  width: 204
+                  text: "STIMATO"
+                  text_font: montserrat_8
+                  text_color: 0x4F8DFF
+                  text_align: CENTER
+              - label:
+                  id: lbl_print_estimated
+                  x: 220
+                  y: 21
+                  width: 204
+                  text: "03:56"
+                  text_font: montserrat_24
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+
+              - bar:
+                  id: bar_print_progress
+                  x: 3
+                  y: 65
+                  width: 418
+                  height: 28
+                  radius: 14
+                  min_value: 0
+                  max_value: 100
+                  value: 27
+                  animated: true
+                  bg_color: 0x182131
+                  bg_opa: COVER
+                  border_width: 1
+                  border_color: 0x26364D
+                  pad_all: 3
+                  indicator:
+                    bg_color: 0x39A95B
+                    bg_opa: COVER
+                    radius: 11
+
+              - label:
+                  id: lbl_print_percent
+                  x: 140
+                  y: 68
+                  width: 144
+                  text: "26.9%"
+                  text_font: montserrat_16
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+
+              - label:
+                  id: lbl_print_remaining
+                  x: 0
+                  y: 101
+                  width: 424
+                  text: "RIMANENTE  02:50"
+                  text_font: montserrat_9
+                  text_color: 0x8FC1FF
+                  text_align: CENTER
+
+        - label:
+            x: 18
+            y: 469
+            width: 210
+            text: "<  MONITOR USB"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: LEFT
+
+        - label:
+            x: 252
+            y: 469
+            width: 210
+            text: "HOME  >"
+            text_font: montserrat_8
+            text_color: 0x4F8DFF
+            text_align: RIGHT
+
+
+    # ========================================================
+    # PAGINA 5 - CARICAMENTO FILE VIA RETE
+    # Si apre automaticamente all'inizio del trasferimento.
+    # Ritorna alla home dopo il risultato finale.
+    # ========================================================
+    - id: page_network_upload
+      bg_color: 0x05070B
+      bg_opa: COVER
+
+      widgets:
+        - label:
+            x: 22
+            y: 18
+            width: 300
+            text: "CARICAMENTO RETE"
+            text_font: montserrat_24
+            text_color: 0xFFFFFF
+
+        - label:
+            x: 22
+            y: 49
+            width: 300
+            text: "FILE .PW0 VERSO MICROSD"
+            text_font: montserrat_10
+            text_color: 0x70809A
+
+        - obj:
+            x: 326
+            y: 18
+            width: 132
+            height: 38
+            radius: 19
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 0
+
+            widgets:
+              - label:
+                  id: lbl_upload_badge
+                  align: CENTER
+                  text: "IN CORSO"
+                  text_font: montserrat_10
+                  text_color: 0x8FC1FF
+
+        - obj:
+            id: box_upload_status
+            x: 22
+            y: 86
+            width: 436
+            height: 78
+            radius: 22
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 2
+            border_color: 0x2C5C9E
+            pad_all: 14
+
+            widgets:
+              - label:
+                  x: 0
+                  y: 1
+                  width: 408
+                  text: "STATO"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+                  text_align: CENTER
+
+              - label:
+                  id: lbl_upload_phase
+                  x: 0
+                  y: 27
+                  width: 408
+                  text: "PREPARAZIONE"
+                  text_font: montserrat_18
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - obj:
+            x: 22
+            y: 176
+            width: 436
+            height: 68
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  text: "FILE"
+                  text_font: montserrat_8
+                  text_color: 0x70809A
+
+              - label:
+                  id: lbl_upload_filename
+                  x: 0
+                  y: 25
+                  width: 408
+                  text: "In attesa del nome file..."
+                  text_font: montserrat_14
+                  text_color: 0xFFFFFF
+                  text_align: CENTER
+                  long_mode: DOT
+
+        - label:
+            id: lbl_upload_percent
+            x: 22
+            y: 257
+            width: 436
+            text: "0.0%"
+            text_font: montserrat_32
+            text_color: 0xFFFFFF
+            text_align: CENTER
+
+        - bar:
+            id: bar_upload_progress
+            x: 22
+            y: 310
+            width: 436
+            height: 30
+            radius: 15
+            min_value: 0
+            max_value: 100
+            value: 0
+            animated: false
+            bg_color: 0x182131
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 3
+            indicator:
+              bg_color: 0x246BFD
+              bg_opa: COVER
+              radius: 12
+
+        - label:
+            id: lbl_upload_bytes
+            x: 22
+            y: 354
+            width: 436
+            text: "0.00 MB  /  0.00 MB"
+            text_font: montserrat_12
+            text_color: 0xAAB4C3
+            text_align: CENTER
+
+        - obj:
+            x: 22
+            y: 389
+            width: 436
+            height: 69
+            radius: 18
+            bg_color: 0x101722
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x26364D
+            pad_all: 12
+
+            widgets:
+              - label:
+                  id: lbl_upload_detail
+                  x: 0
+                  y: 4
+                  width: 408
+                  height: 42
+                  text: "Non spegnere il controller durante il trasferimento"
+                  text_font: montserrat_10
+                  text_color: 0xAAB4C3
+                  text_align: CENTER
+                  long_mode: WRAP
+
