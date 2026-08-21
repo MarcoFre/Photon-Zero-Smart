@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "driver/sdspi_host.h"
 #include "sdmmc_cmd.h"
@@ -11,6 +12,12 @@
 
 namespace esphome {
 namespace photon_sd_card {
+
+struct PW0FileEntry {
+  std::string name;
+  uint32_t size{0};
+  uint32_t mtime{0};
+};
 
 class PhotonSDCard : public Component {
  public:
@@ -100,6 +107,12 @@ class PhotonSDCard : public Component {
   uint32_t get_file_count() const { return this->file_count_; }
   uint32_t get_pw0_count() const { return this->pw0_count_; }
 
+  // v2 indexed PW0 archive API. The catalog is refreshed lazily while the
+  // card belongs to the application and is guarded by the shared SD lock.
+  uint32_t get_pw0_generation();
+  std::string get_pw0_name(uint32_t index);
+  uint32_t get_pw0_size(uint32_t index);
+
   std::string get_card_name() const { return this->card_name_; }
   std::string get_file_list() const { return this->file_list_; }
   std::string get_last_error() const { return this->last_error_; }
@@ -114,6 +127,8 @@ class PhotonSDCard : public Component {
   bool has_pw0_extension_(const std::string &name) const;
   void clear_app_data_(const std::string &message);
   void set_error_(const std::string &message);
+
+  bool refresh_pw0_catalog_();
 
   std::string mount_path_{"/sdcard"};
 
@@ -147,6 +162,11 @@ class PhotonSDCard : public Component {
 
   uint32_t last_init_attempt_ms_{0};
   uint32_t last_refresh_ms_{0};
+
+  std::vector<PW0FileEntry> pw0_files_;
+  uint32_t pw0_generation_{0};
+  uint32_t last_pw0_catalog_scan_ms_{0};
+  bool pw0_catalog_initialized_{false};
 
   std::string card_name_{"Non disponibile"};
   std::string file_list_{"MicroSD non inizializzata"};
