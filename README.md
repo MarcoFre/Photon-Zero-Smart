@@ -5,27 +5,44 @@ modificarne l'elettronica interna. Il progetto usa una Waveshare ESP32-S3
 Touch AMOLED 2.16, una microSD e la USB nativa dell'ESP32-S3.
 
 Il controller può analizzare i file `.pw0`, riceverli dalla rete e presentare
-la microSD alla stampante come dispositivo USB Mass Storage. L'interfaccia
-LVGL mostra stato, contenuto della scheda, profilo laterale del modello e dati
+la memoria alla stampante come dispositivo USB Mass Storage. L'interfaccia
+LVGL mostra stato, archivio dei file, anteprima/profilo del modello e dati
 stimati di stampa.
 
-## Stato del repository
+## Versione corrente: V2
 
-Questa pubblicazione ricostruisce il progetto dai bundle di sviluppo
-disponibili fino al set di componenti compatibile **v1.1.3**. Il file di
-configurazione principale deriva dal profilo ESPHome v1.0; il monitor di stampa
-più recente è incluso tra i componenti, ma non è ancora collegato nel file
-YAML principale.
+La V2 consolida il lavoro fatto sulla prima versione e introduce il backend
+necessario alla nuova gestione dell'archivio PW0.
 
-Componenti inclusi:
+Funzioni già presenti nel repository:
 
-- `photon_sd_card` v0.2.1: accesso FAT32 e gestione esclusiva della microSD;
-- `photon_usb_msc` v0.1.3: esposizione USB MSC e monitor delle letture;
-- `photon_network_upload` v0.1.1: caricamento `.pw0` via HTTP con token;
-- `photon_pw0_analyzer` v0.1.4: analisi del file e profilo laterale;
-- `photon_print_monitor` v0.1.1: mappatura FAT16/FAT32 e monitor di stampa;
-- `photon_zero_uart` v0.1.1, conservato in `experimental/` perché la UART non
-  è usata dalla configurazione finale.
+- catalogo PW0 indicizzato per la UI V2;
+- anteprima PW0 reale e API compatibili con la gestione resina V2;
+- geometria cumulativa per la stima della resina;
+- refresh esplicito dell'archivio;
+- eliminazione protetta dei file, consentita solo quando la microSD è in
+  modalità locale e non è occupata da upload o USB MSC;
+- upload dei file via rete;
+- gestione microSD FAT32;
+- USB Mass Storage verso la Photon Zero;
+- monitor delle letture USB durante la stampa;
+- integrazione ESPHome / Home Assistant;
+- interfaccia LVGL su Waveshare ESP32-S3 Touch AMOLED 2.16.
+
+La V2 è ancora un progetto sperimentale: l'obiettivo è mantenere l'archivio
+completo disponibile al controller e presentare alla stampante solo il file
+selezionato per la stampa, conservando analisi PW0, anteprima, stima resina e
+monitor della stampa.
+
+## Componenti principali
+
+- `photon_sd_card`: accesso FAT32 e gestione esclusiva della microSD;
+- `photon_usb_msc`: esposizione USB MSC e monitor delle letture;
+- `photon_network_upload`: caricamento `.pw0` via HTTP e API archivio V2;
+- `photon_pw0_analyzer`: analisi del file, anteprima/profilo e geometria resina;
+- `photon_print_monitor`: mappatura FAT16/FAT32 e monitor della stampa;
+- `photon_zero_uart`: conservato in `experimental/`; la UART non è necessaria
+  alla configurazione principale.
 
 ## Installazione
 
@@ -67,10 +84,12 @@ esporre la porta 8080 direttamente su Internet.
 
 ## Cronologia e materiale sperimentale
 
-- `docs/history/` conserva le configurazioni v0.3, v0.4, v0.5 e v0.9 già
-  anonimizzate;
-- `docs/images/` contiene le anteprime del profilo PW0;
+- `docs/history/` conserva le configurazioni precedenti già anonimizzate;
+- `docs/images/` contiene materiale relativo alle anteprime PW0;
 - `experimental/photon_zero_uart/` contiene la prova UART iniziale.
+
+I commit V2 del 21 agosto 2026 introducono il catalogo indicizzato, la preview
+PW0 reale, le API resina V2 e la gestione refresh/delete dell'archivio.
 
 ## Avvertenza
 
